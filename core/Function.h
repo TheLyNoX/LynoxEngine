@@ -41,6 +41,10 @@ struct Function {
     QVector<PinType>    inputPinTypes;   // taille = numInputs
     QVector<PinType>    outputPinTypes;  // taille = numOutputs
 
+    // Nom de chaque pin d'interface (affiché sur les nodes FN_INPUT/FN_OUTPUT)
+    QVector<QString>    inputPinNames;   // taille = numInputs
+    QVector<QString>    outputPinNames;  // taille = numOutputs
+
     float   zoomFactor = 1.0f;
     QPointF viewOffset;
 

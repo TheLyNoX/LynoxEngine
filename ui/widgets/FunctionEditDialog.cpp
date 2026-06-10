@@ -21,6 +21,7 @@
 // ─────────────────────────────────────────────
 static QComboBox* makePinTypeCombo(QWidget* parent, PinType def = PinTypeId::Bit1) {
     auto* cb = new QComboBox(parent);
+    // Remplir depuis le registre dynamique (inclut les types custom)
     const auto& all = PinTypeRegistry::instance().all();
     int selIdx = 0;
     for (int i = 0; i < all.size(); ++i) {
@@ -178,14 +179,16 @@ void FunctionEditDialog::rebuildPinTypeRows() {
     int nIn  = inputSpin  ? inputSpin->value()  : 0;
     int nOut = outputSpin ? outputSpin->value() : 1;
 
-    // Sauvegarder les types existants avant de nettoyer
+    // Save existing types + names before clearing
     QVector<PinType> prevIn, prevOut;
     for (auto* cb : inputTypeCombo)
-        prevIn.append(static_cast<PinType>(cb->currentData().toInt()));
+        prevIn.append(static_cast<quint8>(cb->currentData().toInt()));
     for (auto* cb : outputTypeCombo)
-        prevOut.append(static_cast<PinType>(cb->currentData().toInt()));
+        prevOut.append(static_cast<quint8>(cb->currentData().toInt()));
+    // Grow/shrink name lists
+    while (inputPinNames.size() < nIn)  inputPinNames.append(QString("In %1").arg(inputPinNames.size()));
+    while (outputPinNames.size() < nOut) outputPinNames.append(QString("Out %1").arg(outputPinNames.size()));
 
-    // Nettoyer les anciens widgets
     while (QLayoutItem* it = pinTypeLayout->takeAt(0)) {
         if (it->widget()) it->widget()->deleteLater();
         delete it;
@@ -193,7 +196,7 @@ void FunctionEditDialog::rebuildPinTypeRows() {
     inputTypeCombo.clear();
     outputTypeCombo.clear();
 
-    // Header
+    // ── Entrées ────────────────────────────────────────────────
     if (nIn > 0) {
         auto* hdr = new QLabel("  Entrées :", pinTypeWidget);
         hdr->setStyleSheet("color:#88aacc; font-size:11px;");
@@ -202,19 +205,38 @@ void FunctionEditDialog::rebuildPinTypeRows() {
         for (int i = 0; i < nIn; ++i) {
             auto* row = new QWidget(pinTypeWidget);
             auto* hl  = new QHBoxLayout(row);
-            hl->setContentsMargins(4, 0, 4, 0); hl->setSpacing(8);
-            auto* lbl = new QLabel(QString("  In %1 :").arg(i), row);
-            lbl->setMinimumWidth(56);
+            hl->setContentsMargins(4, 0, 4, 0); hl->setSpacing(6);
+
+            // Name field
+            auto* nameEdit = new QLineEdit(row);
+            nameEdit->setPlaceholderText(QString("In %1").arg(i));
+            nameEdit->setText(i < inputPinNames.size() ? inputPinNames[i] : "");
+            nameEdit->setMaximumWidth(80);
+            int captI = i;
+            connect(nameEdit, &QLineEdit::textChanged, this, [this, captI](const QString& t){
+                if (captI < inputPinNames.size()) inputPinNames[captI] = t;
+            });
+
             PinType def = (i < prevIn.size()) ? prevIn[i] : PinTypeId::Bit1;
             auto* cb    = makePinTypeCombo(row, def);
             connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged),
                     this, &FunctionEditDialog::updatePreview);
-            hl->addWidget(lbl); hl->addWidget(cb); hl->addStretch();
+
+            // Up / Down buttons
+            auto* upBtn  = new QPushButton("↑", row); upBtn->setFixedWidth(22);
+            auto* dnBtn  = new QPushButton("↓", row); dnBtn->setFixedWidth(22);
+            upBtn->setEnabled(i > 0);
+            dnBtn->setEnabled(i < nIn - 1);
+            connect(upBtn, &QPushButton::clicked, this, [this, captI]{ movePinUp(true, captI); });
+            connect(dnBtn, &QPushButton::clicked, this, [this, captI]{ movePinDown(true, captI); });
+
+            hl->addWidget(nameEdit); hl->addWidget(cb); hl->addWidget(upBtn); hl->addWidget(dnBtn);
             inputTypeCombo.append(cb);
             pinTypeLayout->addWidget(row);
         }
     }
 
+    // ── Sorties ────────────────────────────────────────────────
     if (nOut > 0) {
         auto* hdr = new QLabel("  Sorties :", pinTypeWidget);
         hdr->setStyleSheet("color:#88ccaa; font-size:11px; margin-top:4px;");
@@ -223,14 +245,30 @@ void FunctionEditDialog::rebuildPinTypeRows() {
         for (int i = 0; i < nOut; ++i) {
             auto* row = new QWidget(pinTypeWidget);
             auto* hl  = new QHBoxLayout(row);
-            hl->setContentsMargins(4, 0, 4, 0); hl->setSpacing(8);
-            auto* lbl = new QLabel(QString("  Out %1 :").arg(i), row);
-            lbl->setMinimumWidth(56);
+            hl->setContentsMargins(4, 0, 4, 0); hl->setSpacing(6);
+
+            auto* nameEdit = new QLineEdit(row);
+            nameEdit->setPlaceholderText(QString("Out %1").arg(i));
+            nameEdit->setText(i < outputPinNames.size() ? outputPinNames[i] : "");
+            nameEdit->setMaximumWidth(80);
+            int captI = i;
+            connect(nameEdit, &QLineEdit::textChanged, this, [this, captI](const QString& t){
+                if (captI < outputPinNames.size()) outputPinNames[captI] = t;
+            });
+
             PinType def = (i < prevOut.size()) ? prevOut[i] : PinTypeId::Bit1;
             auto* cb    = makePinTypeCombo(row, def);
             connect(cb, QOverload<int>::of(&QComboBox::currentIndexChanged),
                     this, &FunctionEditDialog::updatePreview);
-            hl->addWidget(lbl); hl->addWidget(cb); hl->addStretch();
+
+            auto* upBtn = new QPushButton("↑", row); upBtn->setFixedWidth(22);
+            auto* dnBtn = new QPushButton("↓", row); dnBtn->setFixedWidth(22);
+            upBtn->setEnabled(i > 0);
+            dnBtn->setEnabled(i < nOut - 1);
+            connect(upBtn, &QPushButton::clicked, this, [this, captI]{ movePinUp(false, captI); });
+            connect(dnBtn, &QPushButton::clicked, this, [this, captI]{ movePinDown(false, captI); });
+
+            hl->addWidget(nameEdit); hl->addWidget(cb); hl->addWidget(upBtn); hl->addWidget(dnBtn);
             outputTypeCombo.append(cb);
             pinTypeLayout->addWidget(row);
         }
@@ -238,6 +276,30 @@ void FunctionEditDialog::rebuildPinTypeRows() {
 
     pinTypeLayout->addStretch();
     updatePreview();
+}
+
+void FunctionEditDialog::movePinUp(bool isInput, int index) {
+    auto& names  = isInput ? inputPinNames  : outputPinNames;
+    auto& combos = isInput ? inputTypeCombo : outputTypeCombo;
+    if (index <= 0 || index >= combos.size()) return;
+    names.swapItemsAt(index - 1, index);
+    // swap combo data (save types, rebuild)
+    QVector<PinType> types;
+    for (auto* cb : combos) types.append(static_cast<quint8>(cb->currentData().toInt()));
+    std::swap(types[index - 1], types[index]);
+    if (isInput)
+        for (int i = 0; i < types.size() && i < inputTypeCombo.size(); ++i)
+            inputTypeCombo[i]->setCurrentIndex(inputTypeCombo[i]->findData((int)types[i]));
+    else
+        for (int i = 0; i < types.size() && i < outputTypeCombo.size(); ++i)
+            outputTypeCombo[i]->setCurrentIndex(outputTypeCombo[i]->findData((int)types[i]));
+    rebuildPinTypeRows();
+}
+
+void FunctionEditDialog::movePinDown(bool isInput, int index) {
+    auto& combos = isInput ? inputTypeCombo : outputTypeCombo;
+    if (index < 0 || index >= combos.size() - 1) return;
+    movePinUp(isInput, index + 1);
 }
 
 // ─────────────────────────────────────────────
@@ -267,10 +329,10 @@ void FunctionEditDialog::updatePreview() {
 
     pv->inTypes.clear();
     for (auto* cb : inputTypeCombo)
-        pv->inTypes.append(static_cast<PinType>(cb->currentData().toInt()));
+        pv->inTypes.append(static_cast<quint8>(cb->currentData().toInt()));
     pv->outTypes.clear();
     for (auto* cb : outputTypeCombo)
-        pv->outTypes.append(static_cast<PinType>(cb->currentData().toInt()));
+        pv->outTypes.append(static_cast<quint8>(cb->currentData().toInt()));
 
     pv->update();
 }
@@ -323,11 +385,11 @@ Function FunctionEditDialog::getFunction() const {
     // Copier les types de pins choisis
     f.inputPinTypes.resize(f.numInputs, PinTypeId::Bit1);
     for (int i = 0; i < inputTypeCombo.size() && i < f.numInputs; ++i)
-        f.inputPinTypes[i] = static_cast<PinType>(inputTypeCombo[i]->currentData().toInt());
+        f.inputPinTypes[i] = static_cast<quint8>(inputTypeCombo[i]->currentData().toInt());
 
     f.outputPinTypes.resize(f.numOutputs, PinTypeId::Bit1);
     for (int i = 0; i < outputTypeCombo.size() && i < f.numOutputs; ++i)
-        f.outputPinTypes[i] = static_cast<PinType>(outputTypeCombo[i]->currentData().toInt());
+        f.outputPinTypes[i] = static_cast<quint8>(outputTypeCombo[i]->currentData().toInt());
 
     return f;
 }

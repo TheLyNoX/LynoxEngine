@@ -5,6 +5,10 @@ CONFIG += c++17
 TARGET   = LynoxEngine
 TEMPLATE = app
 
+RC_ICONS = lynox.ico
+
+RESOURCES += resources.qrc
+
 SOURCES += \
     main.cpp \
     MainWindow.cpp \

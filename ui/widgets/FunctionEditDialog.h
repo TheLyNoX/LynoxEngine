@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QComboBox>
 #include <QColor>
 #include <QVector>
 #include "../../core/Function.h"
@@ -45,7 +46,13 @@ private:
 
     QVector<QComboBox*> inputTypeCombo;
     QVector<QComboBox*> outputTypeCombo;
+    // Pin names (for INPUT/OUTPUT display in parent)
+    QVector<QString> inputPinNames;
+    QVector<QString> outputPinNames;
 
     QColor currentColor = QColor(0x2a, 0x6e, 0x9e);
     int    editingId    = -1;
+
+    void movePinUp(bool isInput, int index);
+    void movePinDown(bool isInput, int index);
 };

@@ -42,7 +42,40 @@ struct Node {
     int delayTicks     = 1;
     int delayTickCount = 0;
 
-    bool regValue = false;
+    bool regValue     = false;
+    quint32 busRegValue = 0;   // REGISTER bus mode (N-bit stored value)
+
+    // ── CONSTANT bus mode ──────────────────────────────────────
+    // counter is reused to store the constant bus value (already exists)
+    // outputPinTypes[0] != Bit1 means bus mode is active
+
+    // ── LAMP custom colors ─────────────────────────────────────
+    QColor lampColorOn  = QColor(0xff, 0xd7, 0x00);
+    QColor lampColorOff = QColor(0x2c, 0x3e, 0x50);
+
+    // ── SEG7 options ───────────────────────────────────────────
+    // 0=hex, 1=decimal, 2=binary
+    int    seg7DisplayMode = 0;
+    QColor seg7SegColor    = QColor(0xff, 0x22, 0x22);
+    // busInput: if outputPinTypes[0] != Bit1 on the *input* side, use bus input mode
+    // (stored as inputPinTypes[0] != Bit1)
+
+    // ── CLOCK options ──────────────────────────────────────────
+    bool clockHasEnable  = false;   // extra EN input pin
+    bool clockHasInvQ    = false;   // extra Q̄ output pin
+
+    // ── PACK / UNPACK options ──────────────────────────────────
+    bool packMsbFirst = false;      // display/pin order MSB at top
+
+    // ── DELAY pipeline ─────────────────────────────────────────
+    // numOutputs > 1 → pipeline mode; shiftReg stores intermediate values
+    // (shiftReg already exists in Node)
+
+    // ── REGISTER options ───────────────────────────────────────
+    bool registerHasReset      = false;
+    bool registerResetAsync    = false;  // true=async, false=sync
+    bool registerShiftMode     = false;
+    int  registerBusWidth      = 1;      // 1 = bit mode, >1 = bus mode
 
     QVector<bool>    inputSignals;
     QVector<bool>    outputSignals;

@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QIcon>
 #include "MainWindow.h"
 #include "simulation/FunctionRegistry.h"
 #include "plugins/PluginManager.h"
@@ -19,7 +20,7 @@ Q_DECLARE_METATYPE(Function)
 static Function makePackNode(PinType busType) {
     int bits = pinBitWidth(busType);
     Function f(FN_PACK,
-               QString("PACK_%1").arg(pinTypeName(busType)),
+               QString("PACK"),
                QColor(0x6a, 0x0d, 0x91),
                bits,   // N entrées 1-bit
                1,      // 1 sortie bus
@@ -38,7 +39,7 @@ static Function makePackNode(PinType busType) {
 static Function makeUnpackNode(PinType busType) {
     int bits = pinBitWidth(busType);
     Function f(FN_UNPACK,
-               QString("UNPACK_%1").arg(pinTypeName(busType)),
+               QString("UNPACK"),
                QColor(0x0d, 0x6a, 0x91),
                1,      // 1 entrée bus
                bits,   // N sorties 1-bit
@@ -73,23 +74,10 @@ static void populateBuiltins() {
     reg.functions().push_back(Function(FN_OR,   "OR",   QColor(0x1a,0x52,0x6b), 2, 1, "🛠 Système"));
 
     // ── Nœuds de conversion de type ─────────────────────────────────────
-    // PACK/UNPACK pour chaque type bus prédéfini (8, 16, 32-bit)
-    // + les types custom chargés dans PinTypeRegistry
-    auto addPackUnpack = [&](PinType t) {
-        reg.functions().push_back(makePackNode(t));
-        reg.functions().push_back(makeUnpackNode(t));
-    };
-
-    addPackUnpack(PinTypeId::Bit8);
-    addPackUnpack(PinTypeId::Bit16);
-    addPackUnpack(PinTypeId::Bit32);
-
-    // Ajouter les PACK/UNPACK pour les types custom déjà persistés
-    for (const PinTypeDef& d : PinTypeRegistry::instance().all()) {
-        if (!d.builtin) {
-            addPackUnpack(d.id);
-        }
-    }
+    // Un seul PACK et un seul UNPACK (8-bit par défaut).
+    // Le type est modifiable via double-clic / clic droit sur le nœud.
+    reg.functions().push_back(makePackNode(PinTypeId::Bit8));
+    reg.functions().push_back(makeUnpackNode(PinTypeId::Bit8));
 }
 
 void resetBuiltinFunctions() {
@@ -112,8 +100,9 @@ static void registerPlugins() {
 // ─────────────────────────────────────────────
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
-    app.setApplicationName("UltimateCreator");
-    app.setOrganizationName("UltimateCreator");
+    app.setApplicationName("LynoxEngine");
+    app.setOrganizationName("LynoxEngine");
+    app.setWindowIcon(QIcon(":/lynox.ico"));
 
     qRegisterMetaType<Function>("Function");
 

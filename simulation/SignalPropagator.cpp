@@ -107,7 +107,21 @@ bool SignalPropagator::tickClock(QVector<Node>& nodes,
         if (n.functionId == FN_DELAY) {
             n.delayTickCount++;
             if (n.delayTickCount >= std::max(1, n.delayTicks)) {
-                n.delayedValue = n.numInputs > 0 ? n.inputSignals[0] : false;
+                bool dataIn = n.numInputs > 0 ? n.inputSignals[0] : false;
+                if (n.numOutputs > 1) {
+                    // Pipeline mode: shift the register
+                    int stages = n.numOutputs;
+                    if (n.shiftReg.size() != stages) n.shiftReg.resize(stages, false);
+                    // shift right
+                    for (int s = stages - 1; s > 0; --s)
+                        n.shiftReg[s] = n.shiftReg[s - 1];
+                    n.shiftReg[0] = dataIn;
+                    // outputs: shiftReg[0] = 1 tick delayed, shiftReg[N-1] = N ticks delayed
+                    for (int s = 0; s < stages; ++s)
+                        n.outputSignals[s] = n.shiftReg[s];
+                } else {
+                    n.delayedValue = dataIn;
+                }
                 n.delayTickCount = 0;
             }
             any = true;

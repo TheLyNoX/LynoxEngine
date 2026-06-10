@@ -286,8 +286,11 @@ bool LutCache::propagateFull(QVector<Node>& nodes,
     // ils seront rechargés par les connexions actives ci-dessous.
     for (Node& n : nodes) {
         n.inputSignals.fill(false); n.inputSignals.resize(n.numInputs, false);
+        n.inputBusValues.fill(0);  n.inputBusValues.resize(n.numInputs, 0);
         if (n.outputSignals.size() != n.numOutputs)
             n.outputSignals.resize(n.numOutputs, false);
+        if (n.outputBusValues.size() != n.numOutputs)
+            n.outputBusValues.resize(n.numOutputs, 0);
     }
 
     // ── Propagation en ordre topologique ─────────────────────────────────────
@@ -298,15 +301,22 @@ bool LutCache::propagateFull(QVector<Node>& nodes,
         // Évaluer ce nœud avec ses inputSignals actuels
         n->evaluate();
 
-        // Propager ses outputs vers les successeurs via les connexions
+        // Propager ses outputs (bit ET bus) vers les successeurs via les connexions
         for (Connection& c : connections) {
             if (c.fromNodeId != id) continue;
-            bool sig = c.fromOutputIndex < n->outputSignals.size()
-                       ? n->outputSignals[c.fromOutputIndex] : false;
-            c.active = sig;
+            bool    sig = c.fromOutputIndex < n->outputSignals.size()
+                          ? n->outputSignals[c.fromOutputIndex] : false;
+            quint32 bus = c.fromOutputIndex < n->outputBusValues.size()
+                          ? n->outputBusValues[c.fromOutputIndex] : 0;
+            c.active   = sig || (bus != 0);
+            c.busValue = bus;
             Node* to = nodeMap.value(c.toNodeId);
-            if (to && c.toInputIndex < to->inputSignals.size())
-                to->inputSignals[c.toInputIndex] = sig;
+            if (to) {
+                if (c.toInputIndex < to->inputSignals.size())
+                    to->inputSignals[c.toInputIndex] = sig;
+                if (c.toInputIndex < to->inputBusValues.size())
+                    to->inputBusValues[c.toInputIndex] = bus;
+            }
         }
     }
 

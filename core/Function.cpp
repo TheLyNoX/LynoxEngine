@@ -15,12 +15,16 @@ Function::Function(int id, const QString& nm, const QColor& col,
       inputSignals(nIn, false), outputSignals(nOut, false),
       inputPinTypes(nIn, PinTypeId::Bit1), outputPinTypes(nOut, PinTypeId::Bit1)
 {
+    inputPinNames.resize(nIn);
+    for (int i = 0; i < nIn; ++i) inputPinNames[i] = QString("In %1").arg(i);
+    outputPinNames.resize(nOut);
+    for (int i = 0; i < nOut; ++i) outputPinNames[i] = QString("Out %1").arg(i);
     int nodeId = 0;
     for (int i = 0; i < numInputs; ++i) {
         Node n;
         n.id         = nodeId++;
         n.functionId = FN_INPUT;
-        n.name       = QString("In %1").arg(i);
+        n.name       = inputPinNames[i];
         n.x = 0; n.y = i * 2;
         n.width = 2; n.height = 1;
         n.numInputs = 0; n.numOutputs = 1;
@@ -34,7 +38,7 @@ Function::Function(int id, const QString& nm, const QColor& col,
         Node n;
         n.id         = nodeId++;
         n.functionId = FN_OUTPUT;
-        n.name       = QString("Out %1").arg(i);
+        n.name       = outputPinNames[i];
         n.x = 10; n.y = i * 2;
         n.width = 2; n.height = 1;
         n.numInputs = 1; n.numOutputs = 0;
@@ -63,20 +67,21 @@ void Function::syncInternalNodePinTypes() {
         if (n.functionId == FN_INPUT) {
             PinType pt = (inIdx < inputPinTypes.size())
                          ? inputPinTypes[inIdx] : PinTypeId::Bit1;
-            // Le FN_INPUT expose 1 sortie vers l'intérieur de la fonction
             n.outputPinTypes.resize(1);
             n.outputPinTypes[0] = pt;
-            // Pas d'entrée sur FN_INPUT
             n.inputPinTypes.clear();
+            if (inIdx < inputPinNames.size())
+                n.name = inputPinNames[inIdx];
             ++inIdx;
         }
         else if (n.functionId == FN_OUTPUT) {
             PinType pt = (outIdx < outputPinTypes.size())
                          ? outputPinTypes[outIdx] : PinTypeId::Bit1;
-            // Le FN_OUTPUT a 1 entrée depuis l'intérieur de la fonction
             n.inputPinTypes.resize(1);
             n.inputPinTypes[0] = pt;
             n.outputPinTypes.clear();
+            if (outIdx < outputPinNames.size())
+                n.name = outputPinNames[outIdx];
             ++outIdx;
         }
     }
@@ -173,6 +178,16 @@ QDataStream& operator<<(QDataStream& out, const Function& f) {
     for (quint32 i = 0; i < nOut; ++i)
         out << static_cast<quint8>(f.outputPinTypes[i]);
 
+    // v5 : pin names
+    quint32 nInNames  = quint32(f.inputPinNames.size());
+    quint32 nOutNames = quint32(f.outputPinNames.size());
+    out << nInNames;
+    for (quint32 i = 0; i < nInNames; ++i)
+        out << f.inputPinNames[i];
+    out << nOutNames;
+    for (quint32 i = 0; i < nOutNames; ++i)
+        out << f.outputPinNames[i];
+
     return out;
 }
 
@@ -185,6 +200,12 @@ QDataStream& operator>>(QDataStream& in, Function& f) {
 
     f.inputPinTypes.resize(f.numInputs, PinTypeId::Bit1);
     f.outputPinTypes.resize(f.numOutputs, PinTypeId::Bit1);
+
+    // Init default names (écrasés ci-dessous si présents dans le fichier)
+    f.inputPinNames.resize(f.numInputs);
+    for (int i = 0; i < f.numInputs; ++i) f.inputPinNames[i] = QString("In %1").arg(i);
+    f.outputPinNames.resize(f.numOutputs);
+    for (int i = 0; i < f.numOutputs; ++i) f.outputPinNames[i] = QString("Out %1").arg(i);
 
     if (!in.atEnd()) {
         quint32 nIn = 0; in >> nIn;
@@ -200,6 +221,23 @@ QDataStream& operator>>(QDataStream& in, Function& f) {
             quint8 pt = 0; in >> pt;
             if (i < quint32(f.outputPinTypes.size()))
                 f.outputPinTypes[i] = pt;
+        }
+    }
+    // v5 : pin names (graceful if older file)
+    if (!in.atEnd()) {
+        quint32 nInNames = 0; in >> nInNames;
+        for (quint32 i = 0; i < nInNames; ++i) {
+            QString nm; in >> nm;
+            if (i < quint32(f.inputPinNames.size()))
+                f.inputPinNames[i] = nm;
+        }
+    }
+    if (!in.atEnd()) {
+        quint32 nOutNames = 0; in >> nOutNames;
+        for (quint32 i = 0; i < nOutNames; ++i) {
+            QString nm; in >> nm;
+            if (i < quint32(f.outputPinNames.size()))
+                f.outputPinNames[i] = nm;
         }
     }
 

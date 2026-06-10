@@ -263,9 +263,26 @@ void CanvasRenderer::drawSeg7(QPainter& p, const Node& node, const QRect& rect) 
         {1,1,1,1,1,1,1},{1,1,1,1,0,1,1},{1,1,1,0,1,1,1},{0,0,1,1,1,1,1},
         {1,0,0,1,1,1,0},{0,1,1,1,1,0,1},{1,0,0,1,1,1,1},{1,0,0,0,1,1,1}
     };
+
+    // Determine display value
     int value = 0;
-    for (int i = 0; i < std::min(4, node.numInputs); ++i)
-        if (i < node.inputSignals.size() && node.inputSignals[i]) value |= (1 << i);
+    bool busMode = !node.inputPinTypes.isEmpty() && node.inputPinTypes[0] != PinTypeId::Bit1;
+    if (busMode) {
+        quint32 raw = node.inputBusValues.isEmpty() ? 0 : node.inputBusValues[0];
+        // Display mode: 0=hex, 1=decimal, 2=binary
+        if (node.seg7DisplayMode == 1) {
+            // decimal mod 10 on the single digit
+            value = int(raw % 10);
+        } else if (node.seg7DisplayMode == 2) {
+            // binary: just show bit0
+            value = int(raw & 0xF);
+        } else {
+            value = int(raw & 0xF);
+        }
+    } else {
+        for (int i = 0; i < std::min(4, node.numInputs); ++i)
+            if (i < node.inputSignals.size() && node.inputSignals[i]) value |= (1 << i);
+    }
     value = std::clamp(value, 0, 15);
 
     float m  = rect.width() * 0.12f;
@@ -278,9 +295,15 @@ void CanvasRenderer::drawSeg7(QPainter& p, const Node& node, const QRect& rect) 
         {x0+t,y0+h-t,w-2*t,t},{x0,y0+hh+t,t,hh-2*t},{x0,y0+t,t,hh-2*t},
         {x0+t,y0+hh-t/2,w-2*t,t}
     };
+    QColor segOn  = node.seg7SegColor.isValid() ? node.seg7SegColor : QColor(0xff,0x22,0x22);
+    QColor segOff = QColor(
+        std::max(0, segOn.red()   / 8),
+        std::max(0, segOn.green() / 8),
+        std::max(0, segOn.blue()  / 8)
+    );
     p.setPen(Qt::NoPen);
     for (int i = 0; i < 7; ++i) {
-        p.setBrush(segMap[value][i] ? QColor(0xff,0x22,0x22) : QColor(0x2a,0x0a,0x0a));
+        p.setBrush(segMap[value][i] ? segOn : segOff);
         p.drawRect(QRectF(segs[i].x, segs[i].y, segs[i].W, segs[i].H));
     }
 }
@@ -395,25 +418,67 @@ void CanvasRenderer::drawNode(QPainter& p, const Node& node,
     if (!hasSpecial) drawNodeLabel(p, node, rect, zoom);
 
     // ── Special visuals ──
-    if (node.functionId == FN_LAMP || node.functionId == FN_CONSTANT) {
+
+    // LAMP
+    if (node.functionId == FN_LAMP) {
+        QColor onCol  = node.lampColorOn;
+        QColor offCol = node.lampColorOff;
         if (node.state) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(onCol.red(), onCol.green(), onCol.blue(), 40));
+            p.drawRoundedRect(rect.adjusted(-4,-4,4,4), 8, 8);
+        }
+        // Bus mode: show hex value
+        bool busMode = !node.inputPinTypes.isEmpty() && node.inputPinTypes[0] != PinTypeId::Bit1;
+        if (busMode) {
+            p.setPen(node.state ? onCol : offCol);
+            QFont sf = p.font(); sf.setPointSizeF(8.0/zoom); sf.setBold(true); p.setFont(sf);
+            quint32 val = quint32(node.counter);
+            int bits = pinBitWidth(node.inputPinTypes[0]);
+            QString label = bits <= 8
+                ? QString("0x%1").arg(val & 0xFF, 2, 16, QChar('0')).toUpper()
+                : QString("0x%1").arg(val & 0xFFFF, 4, 16, QChar('0')).toUpper();
+            p.drawText(rect, Qt::AlignCenter, label);
+        } else {
+            p.setPen(node.state ? onCol : QColor(0x66,0x66,0x88));
+            QFont sf = p.font(); sf.setPointSizeF(11.0/zoom); sf.setBold(false); p.setFont(sf);
+            p.drawText(rect, Qt::AlignCenter, node.state ? "💡" : "○");
+        }
+    }
+
+    // CONSTANT
+    if (node.functionId == FN_CONSTANT) {
+        bool busMode = !node.outputPinTypes.isEmpty() && node.outputPinTypes[0] != PinTypeId::Bit1;
+        if (node.state || busMode) {
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(0xff,0xd7,0x00,40));
             p.drawRoundedRect(rect.adjusted(-4,-4,4,4), 8, 8);
         }
-        p.setPen(node.state ? QColor(0xff,0xd7,0x00) : QColor(0x66,0x66,0x88));
-        QFont sf = p.font(); sf.setPointSizeF(11.0/zoom); sf.setBold(false); p.setFont(sf);
-        p.drawText(rect, Qt::AlignCenter,
-            node.functionId == FN_LAMP ? (node.state ? "💡" : "○") : (node.state ? "1" : "0"));
+        if (busMode) {
+            p.setPen(QColor(0xff,0xd7,0x00));
+            QFont sf = p.font(); sf.setPointSizeF(8.0/zoom); sf.setBold(true); p.setFont(sf);
+            int bits = pinBitWidth(node.outputPinTypes[0]);
+            quint32 val = quint32(node.counter);
+            QString label = bits <= 8
+                ? QString("0x%1").arg(val & 0xFF, 2, 16, QChar('0')).toUpper()
+                : QString("0x%1").arg(val & 0xFFFF, 4, 16, QChar('0')).toUpper();
+            p.drawText(rect, Qt::AlignCenter, label);
+        } else {
+            p.setPen(node.state ? QColor(0xff,0xd7,0x00) : QColor(0x66,0x66,0x88));
+            QFont sf = p.font(); sf.setPointSizeF(11.0/zoom); sf.setBold(false); p.setFont(sf);
+            p.drawText(rect, Qt::AlignCenter, node.state ? "1" : "0");
+        }
     }
 
     if (node.functionId == FN_SEG7) drawSeg7(p, node, rect);
 
+    // CLOCK
     if (node.functionId == FN_CLOCK) {
-        QFont sf = p.font(); sf.setPointSizeF(8.0/zoom); p.setFont(sf);
+        QFont sf = p.font(); sf.setPointSizeF(7.5/zoom); p.setFont(sf);
         p.setPen(node.state ? QColor(0x00,0xbc,0xd4) : QColor(0x55,0x55,0x88));
-        p.drawText(rect, Qt::AlignCenter,
-            QString("CLK\n▶%1 ▌%2").arg(node.clockHighTicks).arg(node.clockLowTicks));
+        QString info = QString("CLK\n▶%1 ▌%2").arg(node.clockHighTicks).arg(node.clockLowTicks);
+        if (node.clockHasEnable) info += "\n[EN]";
+        p.drawText(rect, Qt::AlignCenter, info);
     }
 
     if (node.functionId == FN_SWITCH) {
@@ -430,13 +495,43 @@ void CanvasRenderer::drawNode(QPainter& p, const Node& node,
         p.drawRoundedRect(thumb, 4, 4);
     }
 
+    // REGISTER
     if (node.functionId == FN_REGISTER) {
         QFont sf = p.font(); sf.setPointSizeF(8.0/zoom); sf.setBold(true); p.setFont(sf);
-        p.setPen(node.regValue ? QColor(0x00,0xff,0xaa) : QColor(0x44,0x88,0x66));
-        p.drawText(rect, Qt::AlignCenter, QString("REG\n[%1]").arg(node.regValue ? "1" : "0"));
-        if (node.regValue) {
-            p.setPen(Qt::NoPen); p.setBrush(QColor(0x00,0xff,0xaa,30));
-            p.drawRoundedRect(rect.adjusted(-3,-3,3,3), 7, 7);
+        if (node.registerBusWidth > 1 && !node.registerShiftMode) {
+            // Bus register: show hex value
+            p.setPen(node.busRegValue ? QColor(0x00,0xff,0xaa) : QColor(0x44,0x88,0x66));
+            int bits = node.registerBusWidth;
+            quint32 val = node.busRegValue;
+            QString label = bits <= 8
+                ? QString("REG\n0x%1").arg(val & 0xFF, 2, 16, QChar('0')).toUpper()
+                : QString("REG\n0x%1").arg(val & 0xFFFF, 4, 16, QChar('0')).toUpper();
+            p.drawText(rect, Qt::AlignCenter, label);
+            if (node.busRegValue) {
+                p.setPen(Qt::NoPen); p.setBrush(QColor(0x00,0xff,0xaa,30));
+                p.drawRoundedRect(rect.adjusted(-3,-3,3,3), 7, 7);
+            }
+        } else {
+            p.setPen(node.regValue ? QColor(0x00,0xff,0xaa) : QColor(0x44,0x88,0x66));
+            p.drawText(rect, Qt::AlignCenter, QString("REG\n[%1]").arg(node.regValue ? "1" : "0"));
+            if (node.regValue) {
+                p.setPen(Qt::NoPen); p.setBrush(QColor(0x00,0xff,0xaa,30));
+                p.drawRoundedRect(rect.adjusted(-3,-3,3,3), 7, 7);
+            }
+        }
+    }
+
+    // PACK/UNPACK: show packed value on PACK output
+    if (node.functionId == FN_PACK && zoom > 0.5f) {
+        if (!node.outputBusValues.isEmpty()) {
+            quint32 val = node.outputBusValues[0];
+            int bits = pinBitWidth(node.outputType(0));
+            QString label = bits <= 8
+                ? QString("0x%1").arg(val & 0xFF, 2, 16, QChar('0')).toUpper()
+                : QString("0x%1").arg(val & 0xFFFF, 4, 16, QChar('0')).toUpper();
+            QFont sf = p.font(); sf.setPointSizeF(7.0/zoom); sf.setBold(true); p.setFont(sf);
+            p.setPen(QColor(0xcc,0x88,0xff));
+            p.drawText(rect, Qt::AlignCenter, label);
         }
     }
 
@@ -445,9 +540,18 @@ void CanvasRenderer::drawNode(QPainter& p, const Node& node,
         QFont pf = p.font(); pf.setPointSizeF(std::max(5.0, 6.5/zoom)); pf.setBold(false); p.setFont(pf);
         p.setPen(QColor(Theme::TEXT_MUTED));
         QPointF in0  = inputPinPos(node, 0);
-        QPointF out0 = outputPinPos(node, 0);
-        p.drawText(QRectF(in0.x()+4,  in0.y()-8,  30, 16), Qt::AlignLeft|Qt::AlignVCenter, "IN");
-        p.drawText(QRectF(out0.x()-34, out0.y()-8, 30, 16), Qt::AlignRight|Qt::AlignVCenter, "OUT");
+        p.drawText(QRectF(in0.x()+4, in0.y()-8, 30, 16), Qt::AlignLeft|Qt::AlignVCenter, "IN");
+        if (node.numOutputs == 1) {
+            QPointF out0 = outputPinPos(node, 0);
+            p.drawText(QRectF(out0.x()-34, out0.y()-8, 30, 16), Qt::AlignRight|Qt::AlignVCenter, "OUT");
+        } else {
+            // Pipeline mode: label each output with its delay
+            for (int i = 0; i < node.numOutputs; ++i) {
+                QPointF op = outputPinPos(node, i);
+                p.drawText(QRectF(op.x()-40, op.y()-8, 36, 16), Qt::AlignRight|Qt::AlignVCenter,
+                           QString("×%1").arg(i+1));
+            }
+        }
     }
 
     // REGISTER pin labels
@@ -456,15 +560,42 @@ void CanvasRenderer::drawNode(QPainter& p, const Node& node,
         p.setPen(QColor(Theme::TEXT_MUTED));
         if (node.numInputs > 0) {
             QPointF pp = inputPinPos(node, 0);
-            p.drawText(QRectF(pp.x()+4, pp.y()-8, 36, 16), Qt::AlignLeft|Qt::AlignVCenter, "ST");
+            p.drawText(QRectF(pp.x()+4, pp.y()-8, 36, 16), Qt::AlignLeft|Qt::AlignVCenter, "CLK");
         }
         if (node.numInputs > 1) {
             QPointF pp = inputPinPos(node, 1);
-            p.drawText(QRectF(pp.x()+4, pp.y()-8, 36, 16), Qt::AlignLeft|Qt::AlignVCenter, "DAT");
+            p.drawText(QRectF(pp.x()+4, pp.y()-8, 36, 16), Qt::AlignLeft|Qt::AlignVCenter,
+                       node.registerShiftMode ? "SIN" : "DAT");
+        }
+        if (node.registerHasReset && node.numInputs > 2) {
+            QPointF pp = inputPinPos(node, 2);
+            p.drawText(QRectF(pp.x()+4, pp.y()-8, 36, 16), Qt::AlignLeft|Qt::AlignVCenter,
+                       node.registerResetAsync ? "RST!" : "RST");
         }
         if (node.numOutputs > 0) {
             QPointF pp = outputPinPos(node, 0);
             p.drawText(QRectF(pp.x()-34, pp.y()-8, 30, 16), Qt::AlignRight|Qt::AlignVCenter, "Q");
+        }
+        if (node.registerShiftMode) {
+            for (int i = 1; i < node.numOutputs; ++i) {
+                QPointF pp = outputPinPos(node, i);
+                p.drawText(QRectF(pp.x()-40, pp.y()-8, 36, 16), Qt::AlignRight|Qt::AlignVCenter,
+                           QString("Q%1").arg(i));
+            }
+        }
+    }
+
+    // CLOCK pin labels
+    if (zoom > 0.5f && node.functionId == FN_CLOCK) {
+        QFont pf = p.font(); pf.setPointSizeF(std::max(5.0, 6.5/zoom)); pf.setBold(false); p.setFont(pf);
+        p.setPen(QColor(Theme::TEXT_MUTED));
+        if (node.clockHasEnable && node.numInputs > 0) {
+            QPointF pp = inputPinPos(node, 0);
+            p.drawText(QRectF(pp.x()+4, pp.y()-8, 28, 16), Qt::AlignLeft|Qt::AlignVCenter, "EN");
+        }
+        if (node.clockHasInvQ && node.numOutputs > 1) {
+            QPointF pp = outputPinPos(node, 1);
+            p.drawText(QRectF(pp.x()-30, pp.y()-8, 26, 16), Qt::AlignRight|Qt::AlignVCenter, "Q̄");
         }
     }
 

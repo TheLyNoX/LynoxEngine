@@ -235,6 +235,19 @@ void MainWindow::onNodeDropped(const QString& funcName, const QPointF& gridPos) 
     node.height     = std::max(1, std::max(func->numInputs, func->numOutputs));
     node.inputSignals.resize(node.numInputs, false);
     node.outputSignals.resize(node.numOutputs, false);
+    node.inputBusValues.resize(node.numInputs, 0);
+    node.outputBusValues.resize(node.numOutputs, 0);
+
+    // Copier les types de pins depuis le template Function
+    if (func->inputPinTypes.size() == node.numInputs)
+        node.inputPinTypes = func->inputPinTypes;
+    else
+        node.inputPinTypes.fill(PinTypeId::Bit1, node.numInputs);
+
+    if (func->outputPinTypes.size() == node.numOutputs)
+        node.outputPinTypes = func->outputPinTypes;
+    else
+        node.outputPinTypes.fill(PinTypeId::Bit1, node.numOutputs);
 
     if (target->currentFunction) target->currentFunction->nodes.append(node);
     target->addNode(node);
@@ -273,7 +286,8 @@ void MainWindow::editFunction(const Function& func) {
         int nodeId = FunctionRegistry::instance().nextNodeId();
         for (int i=cIn; i<upd.numInputs; ++i) {
             Node n; n.id=nodeId++; n.functionId=FN_INPUT;
-            n.name=QString("In %1").arg(i); n.x=0; n.y=i*2;
+            n.name = (i < upd.inputPinNames.size()) ? upd.inputPinNames[i] : QString("In %1").arg(i);
+            n.x=0; n.y=i*2;
             n.width=2; n.height=1; n.numInputs=0; n.numOutputs=1;
             n.outputSignals={false};
             n.outputPinTypes={upd.inputPinTypes.size()>i ? upd.inputPinTypes[i] : PinTypeId::Bit1};
@@ -283,7 +297,8 @@ void MainWindow::editFunction(const Function& func) {
             if (upd.nodes[i].functionId==FN_INPUT) { upd.nodes.removeAt(i); cIn--; }
         for (int i=cOut; i<upd.numOutputs; ++i) {
             Node n; n.id=nodeId++; n.functionId=FN_OUTPUT;
-            n.name=QString("Out %1").arg(i); n.x=10; n.y=i*2;
+            n.name = (i < upd.outputPinNames.size()) ? upd.outputPinNames[i] : QString("Out %1").arg(i);
+            n.x=10; n.y=i*2;
             n.width=2; n.height=1; n.numInputs=1; n.numOutputs=0;
             n.inputSignals={false};
             n.inputPinTypes={upd.outputPinTypes.size()>i ? upd.outputPinTypes[i] : PinTypeId::Bit1};
@@ -295,6 +310,27 @@ void MainWindow::editFunction(const Function& func) {
         // ── CORRECTIF : synchroniser les types des nodes internes ──────────
         // Les FN_INPUT/FN_OUTPUT existants doivent refléter les nouveaux types.
         upd.syncInternalNodePinTypes();
+
+        // ── Supprimer les connexions internes devenues invalides ───────────
+        // Une connexion est invalide si le type du pin source ≠ type du pin cible.
+        // On construit une map id→node pour accès rapide.
+        {
+            QMap<int, const Node*> nodeMap;
+            for (const Node& n : upd.nodes) nodeMap[n.id] = &n;
+
+            upd.connections.erase(
+                std::remove_if(upd.connections.begin(), upd.connections.end(),
+                    [&](const Connection& c) {
+                        const Node* from = nodeMap.value(c.fromNodeId, nullptr);
+                        const Node* to   = nodeMap.value(c.toNodeId,   nullptr);
+                        if (!from || !to) return false;
+                        PinType outType = from->outputType(c.fromOutputIndex);
+                        PinType inType  = to->inputType(c.toInputIndex);
+                        return outType != inType;
+                    }),
+                upd.connections.end()
+            );
+        }
 
         for (Function& f : FunctionRegistry::instance().functions()) {
             if (f.functionId==upd.functionId) { f=upd; continue; }
@@ -309,10 +345,22 @@ void MainWindow::editFunction(const Function& func) {
                 n.outputPinTypes=upd.outputPinTypes;
                 n.height=std::max(upd.numInputs,upd.numOutputs);
             }
+            // Supprimer les connexions devenues invalides dans ce graphe parent
+            QMap<int,const Node*> nm;
+            for (const Node& n : f.nodes) nm[n.id]=&n;
+            f.connections.erase(std::remove_if(f.connections.begin(),f.connections.end(),
+                [&](const Connection& c){
+                    const Node* fr=nm.value(c.fromNodeId,nullptr);
+                    const Node* to=nm.value(c.toNodeId,nullptr);
+                    if(!fr||!to||c.fromOutputIndex>=fr->numOutputs||c.toInputIndex>=to->numInputs) return true;
+                    return fr->outputType(c.fromOutputIndex)!=to->inputType(c.toInputIndex);
+                }),f.connections.end());
         }
+        // Mettre à jour tous les GridWidget ouverts (onglets + graphe principal)
+        auto updateGW = [&](GridWidget* gw){ if(gw) gw->updateNodesForFunction(upd); };
         for (int i=0; i<tabWidget->count(); ++i)
-            if (auto* gw=qobject_cast<GridWidget*>(tabWidget->widget(i)))
-                gw->updateNodesForFunction(upd);
+            updateGW(qobject_cast<GridWidget*>(tabWidget->widget(i)));
+        updateGW(mainGridWidget);
 
         // Reconstruire les LUTs de toutes les fonctions et du graphe principal
         for (Function& f : FunctionRegistry::instance().functions())
@@ -480,8 +528,8 @@ void MainWindow::showPluginManager() {
 //  About
 // ─────────────────────────────────────────────
 void MainWindow::showAbout() {
-    QMessageBox::about(this, "À propos de UltimateCreator",
-        "<h2>🔌 UltimateCreator</h2>"
+    QMessageBox::about(this, "À propos de LynoxEngine",
+        "<h2>🔌 LynoxEngine</h2>"
         "<p>Simulateur de circuits logiques.</p>"
         "<br><b>Raccourcis :</b><br>"
         "F – Ajuster la vue &nbsp;|&nbsp; Home – Réinitialiser<br>"
@@ -570,7 +618,7 @@ void MainWindow::markModified() {
     isModified=true; setWindowModified(true); updateWindowTitle();
 }
 void MainWindow::updateWindowTitle() {
-    QString title = "UltimateCreator";
+    QString title = "LynoxEngine";
     if (!currentFilePath.isEmpty()) title += " — " + QFileInfo(currentFilePath).baseName();
     title += "[*]";
     setWindowTitle(title);

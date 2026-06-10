@@ -13,10 +13,15 @@ void Node::evaluate() {
 
     switch (functionId) {
 
-    case FN_REROUTE:
-        outputSignals[0]   = numInputs > 0 ? inputSignals[0] : false;
-        outputBusValues[0] = numInputs > 0 ? inputBusValues[0] : 0;
+    case FN_REROUTE: {
+        bool    sig = numInputs > 0 ? inputSignals[0]   : false;
+        quint32 bus = numInputs > 0 ? inputBusValues[0] : 0;
+        for (int i = 0; i < numOutputs; ++i) {
+            outputSignals[i]   = sig;
+            outputBusValues[i] = bus;
+        }
         break;
+    }
 
     case FN_NOT:
         outputSignals[0] = numInputs > 0 ? !inputSignals[0] : true;
@@ -38,20 +43,45 @@ void Node::evaluate() {
 
     case FN_CONSTANT:
         for (int i = 0; i < numOutputs; ++i) outputSignals[i] = state;
+        // Bus mode: output type != Bit1
+        if (!outputPinTypes.isEmpty() && outputPinTypes[0] != PinTypeId::Bit1) {
+            if (outputBusValues.isEmpty()) outputBusValues.resize(1, 0);
+            outputBusValues[0] = quint32(counter);
+            outputSignals[0]   = (counter != 0);
+        }
         color = state ? QColor(0xff, 0xd7, 0x00) : QColor(0x2c, 0x3e, 0x50);
         break;
 
     case FN_LAMP:
         if (numInputs >= 1) {
-            state = inputSignals[0];
-            color = state ? QColor(0xff, 0xd7, 0x00) : QColor(0x2c, 0x3e, 0x50);
+            // Bus mode: input type != Bit1
+            if (!inputPinTypes.isEmpty() && inputPinTypes[0] != PinTypeId::Bit1) {
+                quint32 val = inputBusValues.isEmpty() ? 0 : inputBusValues[0];
+                state   = (val != 0);
+                counter = int(val);  // reuse counter to store display value
+            } else {
+                state = inputSignals[0];
+            }
+            color = state ? lampColorOn : lampColorOff;
         }
         break;
 
-    case FN_CLOCK:
-        outputSignals[0] = state;
+    case FN_CLOCK: {
+        // Pin layout when options active:
+        //   input 0 = EN (if clockHasEnable)
+        //   output 0 = Q, output 1 = Q̄ (if clockHasInvQ)
+        bool enabled = true;
+        if (clockHasEnable && numInputs > 0)
+            enabled = inputSignals[0];
+        if (enabled)
+            outputSignals[0] = state;
+        else
+            outputSignals[0] = outputSignals.isEmpty() ? false : outputSignals[0]; // hold
+        if (clockHasInvQ && numOutputs > 1)
+            outputSignals[1] = !outputSignals[0];
         color = state ? QColor(0x00, 0xbc, 0xd4) : QColor(0x1a, 0x52, 0x76);
         break;
+    }
 
     case FN_SEG7: {
         int value = 0;
@@ -80,10 +110,52 @@ void Node::evaluate() {
         break;
 
     case FN_REGISTER: {
+        // Pin layout:
+        //   input 0 = CLK/ST
+        //   input 1 = DATA (1-bit or bus)
+        //   input 2 = RST (if registerHasReset)
         bool clkPin  = numInputs > 0 ? inputSignals[0] : false;
-        bool dataPin = numInputs > 1 ? inputSignals[1] : false;
-        if (clkPin) regValue = dataPin;
-        outputSignals[0] = regValue;
+        bool rstPin  = registerHasReset && numInputs > 2 ? inputSignals[2] : false;
+
+        if (registerShiftMode) {
+            // Shift register: shiftReg holds the bits
+            int width = std::max(1, registerBusWidth);
+            if (shiftReg.size() != width) shiftReg.resize(width, false);
+            bool dataIn = numInputs > 1 ? inputSignals[1] : false;
+            if (rstPin && registerResetAsync) {
+                shiftReg.fill(false);
+            } else if (clkPin && !prevClock) {
+                if (rstPin) shiftReg.fill(false);  // sync reset
+                else {
+                    shiftReg.prepend(dataIn);
+                    if (shiftReg.size() > width) shiftReg.resize(width);
+                }
+            }
+            for (int i = 0; i < numOutputs && i < shiftReg.size(); ++i)
+                outputSignals[i] = shiftReg[i];
+        } else if (registerBusWidth > 1) {
+            // Bus register
+            bool dataIn_sig = numInputs > 1 ? inputSignals[1] : false;
+            quint32 dataIn  = numInputs > 1 ? inputBusValues[1] : 0;
+            if (rstPin && registerResetAsync) {
+                busRegValue = 0; regValue = false;
+            } else if (clkPin && !prevClock) {
+                if (rstPin) { busRegValue = 0; regValue = false; }
+                else        { busRegValue = dataIn; regValue = dataIn_sig; }
+            }
+            if (!outputBusValues.isEmpty()) outputBusValues[0] = busRegValue;
+            outputSignals[0] = (busRegValue != 0);
+        } else {
+            // Original 1-bit register
+            bool dataPin = numInputs > 1 ? inputSignals[1] : false;
+            if (rstPin && registerResetAsync) {
+                regValue = false;
+            } else if (clkPin && !prevClock) {
+                regValue = rstPin ? false : dataPin;
+            }
+            outputSignals[0] = regValue;
+        }
+        prevClock = clkPin;
         color = regValue ? QColor(0x00, 0xa8, 0x6b) : QColor(0x1a, 0x3a, 0x2a);
         break;
     }
@@ -111,9 +183,11 @@ void Node::evaluate() {
     // ─────────────────────────────────────────────
     case FN_PACK: {
         quint32 packed = 0;
-        for (int i = 0; i < numInputs; ++i)
+        for (int i = 0; i < numInputs; ++i) {
+            int bitIdx = packMsbFirst ? (numInputs - 1 - i) : i;
             if (i < inputSignals.size() && inputSignals[i])
-                packed |= (1u << i);
+                packed |= (1u << bitIdx);
+        }
         if (numOutputs > 0) {
             outputBusValues[0] = packed;
             outputSignals[0]   = (packed != 0);
@@ -131,8 +205,10 @@ void Node::evaluate() {
     // ─────────────────────────────────────────────
     case FN_UNPACK: {
         quint32 val = numInputs > 0 ? inputBusValues[0] : 0;
-        for (int i = 0; i < numOutputs; ++i)
-            outputSignals[i] = (val >> i) & 1u;
+        for (int i = 0; i < numOutputs; ++i) {
+            int bitIdx = packMsbFirst ? (numOutputs - 1 - i) : i;
+            outputSignals[i] = (val >> bitIdx) & 1u;
+        }
         color = QColor(0x0d, 0x6a, 0x91);
         break;
     }
@@ -228,7 +304,15 @@ QDataStream& operator<<(QDataStream& out, const Node& n) {
         << n.prevClock << n.ffQ << n.counter << n.shiftReg << n.delayedValue
         << n.clockHighTicks << n.clockLowTicks << n.clockTickCount
         << n.delayTicks << n.delayTickCount
-        << n.regValue;
+        << n.regValue
+        // v4 additions
+        << n.busRegValue
+        << n.lampColorOn << n.lampColorOff
+        << (quint8)n.seg7DisplayMode << n.seg7SegColor
+        << n.clockHasEnable << n.clockHasInvQ
+        << n.packMsbFirst
+        << n.registerHasReset << n.registerResetAsync
+        << n.registerShiftMode << n.registerBusWidth;
 
     // v3 : pin types + bus values
     quint32 nIn  = quint32(n.inputPinTypes.size());
@@ -259,6 +343,21 @@ QDataStream& operator>>(QDataStream& in, Node& n) {
 
     n.inputPinTypes.resize(n.numInputs, PinTypeId::Bit1);
     n.outputPinTypes.resize(n.numOutputs, PinTypeId::Bit1);
+
+    // v4 extras (graceful if file is older)
+    if (!in.atEnd()) {
+        quint8 seg7Mode = 0;
+        in >> n.busRegValue
+           >> n.lampColorOn >> n.lampColorOff
+           >> seg7Mode >> n.seg7SegColor
+           >> n.clockHasEnable >> n.clockHasInvQ
+           >> n.packMsbFirst
+           >> n.registerHasReset >> n.registerResetAsync
+           >> n.registerShiftMode >> n.registerBusWidth;
+        n.seg7DisplayMode = seg7Mode;
+    }
+
+    // v3 : pin types
     if (!in.atEnd()) {
         quint32 nIn = 0; in >> nIn;
         for (quint32 i = 0; i < nIn; ++i) {
